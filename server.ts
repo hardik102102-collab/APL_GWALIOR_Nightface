@@ -524,6 +524,121 @@ function getMockMemes(teamA: string, teamB: string) {
   };
 }
 
+function getMockSearchResults(query: string) {
+  return {
+    success: true,
+    isMock: true,
+    text: `### Search Results for "${query}" (Offline Demo Mode)
+
+Because the **GEMINI_API_KEY** is not configured, we are showing an interactive demo search result. In production, this pulls real-time live scorecards and match timings from Google Search!
+
+#### 🏏 CSK vs RCB IPL 2024 (Opening Match Resonance)
+* **Status**: Completed
+* **Team A (CSK)**: 176/4 (18.4 Overs)
+* **Team B (RCB)**: 173/6 (20 Overs)
+* **Winner**: Chennai Super Kings won by 6 wickets
+* **Venue**: MA Chidambaram Stadium, Chennai
+* **Tournament**: IPL 2024
+* **Match Type**: IPL Regular
+* **Highlights**: Mustafizur Rahman starred with a brilliant 4-wicket haul (4/29), rattling RCB's top-order. Splendid counter-attack from Dinesh Karthik (38*) and Anuj Rawat (48) took RCB to a fighting total of 173. CSK chased it down comfortably with Shivam Dube's calm finishing.`,
+    sources: [
+      { title: "IPL 2024 CSK vs RCB Live Scorecard - ESPNcricinfo", uri: "https://www.espncricinfo.com" },
+      { title: "CSK vs RCB Match Highlights - IPLT20.com", uri: "https://www.iplt20.com" }
+    ],
+    matchDetails: {
+      teamA: "CSK",
+      teamB: "RCB",
+      venue: "MA Chidambaram Stadium, Chennai",
+      overs: "20 Overs (T20)",
+      tournament: "IPL 2024",
+      matchType: "IPL Regular"
+    }
+  };
+}
+
+// API Endpoint 4: Search for a match via Google Search Grounding & auto-derive parameters
+app.post('/api/match/search', async (req, res) => {
+  const { query } = req.body;
+  if (!query || query.trim() === '') {
+    return res.status(400).json({ error: 'Search query is required.' });
+  }
+
+  try {
+    const client = getGeminiClient();
+    if (!client) {
+      console.log('Gemini client not initialized for search. Returning mock results.');
+      return res.json(getMockSearchResults(query));
+    }
+
+    // Call Gemini with googleSearch grounding
+    const response = await client.models.generateContent({
+      model: 'gemini-3.5-flash',
+      contents: `Search Google for the following cricket match or general query: "${query}". Provide a highly informative summary including final team scores, key events, players, venue, and series context.`,
+      config: {
+        systemInstruction: 'You are OverCut Search Assistant. Search Google for accurate and detailed real-time/historic cricket statistics and summaries. Formulate a cohesive and clean markdown match brief.',
+        tools: [{ googleSearch: {} }],
+      },
+    });
+
+    const text = response.text || '';
+    const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const sources = groundingChunks
+      .map((chunk: any) => ({
+        title: chunk.web?.title || 'Web Search Link',
+        uri: chunk.web?.uri || '',
+      }))
+      .filter((src: any) => src.uri);
+
+    // Now extract structured match parameters
+    let matchDetails = null;
+    try {
+      const extractionPrompt = `From this text, extract structural match information for OverCut AI form:
+"${text}"
+
+Provide a clean JSON block matching the required schema. If any field is completely unfound, make a highly sensible guess based on the contest features (e.g. if IPL CSK vs RCB, tournament is 'IPL 2024' or 'IPL', overs is '20 Overs (T20)', matchType is 'IPL Regular').`;
+
+      const extractionSchema = {
+        type: Type.OBJECT,
+        properties: {
+          teamA: { type: Type.STRING, description: "Name/Abbreviation of Team A (first batting or home team)" },
+          teamB: { type: Type.STRING, description: "Name/Abbreviation of Team B (chasing or away team)" },
+          venue: { type: Type.STRING, description: "Stadium and city name" },
+          overs: { type: Type.STRING, description: "e.g. '20 Overs (T20)' or '50 Overs' or 'Days'" },
+          tournament: { type: Type.STRING, description: "e.g. 'ICC Men World Cup 2024' or 'IPL 2024' or 'Ashes'" },
+          matchType: { type: Type.STRING, description: "Must be one of: 'Men T20', 'IPL Regular', 'Men One-day', 'Men Test'" }
+        },
+        required: ['teamA', 'teamB']
+      };
+
+      const extractResponse = await client.models.generateContent({
+        model: 'gemini-3.5-flash',
+        contents: extractionPrompt,
+        config: {
+          systemInstruction: 'You are a precise data parser. Always output valid JSON strictly aligning with the schema.',
+          responseMimeType: 'application/json',
+          responseSchema: extractionSchema,
+        },
+      });
+
+      if (extractResponse.text) {
+        matchDetails = JSON.parse(extractResponse.text);
+      }
+    } catch (err: any) {
+      console.warn('Extraction of structural match parameters failed:', err.message);
+    }
+
+    res.json({
+      success: true,
+      text,
+      sources,
+      matchDetails,
+    });
+  } catch (error: any) {
+    console.error('OverCut search API error:', error);
+    res.status(500).json({ error: error.message || 'Failed to complete search operation' });
+  }
+});
+
 
 // Setup Vite integration
 const isProd = process.env.NODE_ENV === 'production' || process.env.DISABLE_HMR === 'true';

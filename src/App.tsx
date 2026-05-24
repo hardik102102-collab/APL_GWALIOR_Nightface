@@ -9,7 +9,7 @@ import {
   PlayCircle, Plus, ChevronRight, Check, Trash2, Edit3, Zap, 
   AlertCircle, UploadCloud, Volume2, Flame, RefreshCw, Copy, 
   TrendingUp, Compass, Monitor, Award, Heart, Shield, Play, Pause,
-  Users, HelpCircle, FileText
+  Users, HelpCircle, FileText, Search, Globe
 } from 'lucide-react';
 
 // Type definitions for match highlights sequence
@@ -118,6 +118,33 @@ export default function App() {
 
   // Spotlight active index
   const [spotlightPlayer, setSpotlightPlayer] = useState<string | null>(null);
+
+  // Google Search Matches state
+  const [matchQuery, setMatchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResult, setSearchResult] = useState<{
+    text: string;
+    sources: { title: string; uri: string }[];
+    matchDetails: {
+      teamA: string;
+      teamB: string;
+      venue: string;
+      overs: string;
+      tournament: string;
+      matchType: string;
+    } | null;
+  } | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  // States for search and filter of clips in the Match Sequence List
+  const [clipSearchQuery, setClipSearchQuery] = useState('');
+  const [selectedClipCategory, setSelectedClipCategory] = useState<'all' | 'wicket' | 'boundary' | 'celebration'>('all');
+  const [webClipsLoading, setWebClipsLoading] = useState(false);
+  const [webClipsResult, setWebClipsResult] = useState<{
+    text: string;
+    sources: { title: string; uri: string }[];
+  } | null>(null);
+  const [webClipsError, setWebClipsError] = useState<string | null>(null);
 
   const processingSteps = [
     { label: "Parsing raw ball-by-ball video feed (240fps)", durationMs: 2500, agent: "Event Detection Agent" },
@@ -303,6 +330,85 @@ export default function App() {
       console.error(e);
     } finally {
       setIsGeneratingCommentary(false);
+    }
+  };
+
+  // Google Search for Cricket Match Details and parameters
+  const handleSearchMatch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!matchQuery.trim()) return;
+
+    setSearchLoading(true);
+    setSearchError(null);
+    setSearchResult(null);
+
+    try {
+      const res = await fetch('/api/match/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: matchQuery })
+      });
+      if (!res.ok) {
+        throw new Error(`Server returned status: ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.error) {
+        throw new Error(data.error);
+      }
+      setSearchResult(data);
+      showToast("Search complete! Grounded data retrieved. 🏏");
+    } catch (err: any) {
+      console.error('Match search fail:', err);
+      setSearchError(err.message || 'An error occurred during search.');
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  const autofillFromSearch = () => {
+    if (!searchResult || !searchResult.matchDetails) {
+      showToast("No structured details available to autofill.");
+      return;
+    }
+    const details = searchResult.matchDetails;
+    if (details.teamA) setTeamA(details.teamA);
+    if (details.teamB) setTeamB(details.teamB);
+    if (details.venue) setVenue(details.venue);
+    if (details.overs) setOvers(details.overs);
+    if (details.tournament) setTournament(details.tournament);
+    if (details.matchType) setMatchType(details.matchType);
+    showToast("🪄 Match configuration autofilled from Google Search results!");
+  };
+
+  // Google Search for finding corresponding real-world match clips or footage
+  const handleSearchWebClips = async (clipTitle: string) => {
+    if (!clipTitle) return;
+    setWebClipsLoading(true);
+    setWebClipsError(null);
+    setWebClipsResult(null);
+
+    const searchQuery = `${teamA} vs ${teamB} ${tournament} ${clipTitle} video highlights clips`;
+
+    try {
+      const res = await fetch('/api/match/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: searchQuery })
+      });
+      if (!res.ok) {
+        throw new Error(`Server returned status: ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.error) {
+        throw new Error(data.error);
+      }
+      setWebClipsResult(data);
+      showToast(`Located footage sources for: "${clipTitle}"`);
+    } catch (err: any) {
+      console.error('Web clips search fail:', err);
+      setWebClipsError(err.message || 'Failed to search web clips.');
+    } finally {
+      setWebClipsLoading(false);
     }
   };
 
@@ -927,8 +1033,124 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  /* Standard form panel configuration and loaders */
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <>
+                    {/* Google Search Matches Assistant */}
+                    <div className="bg-zinc-900/30 border border-white/[0.08] backdrop-blur-xl rounded-2xl p-6 shadow-2xl space-y-4 mb-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <Search className="h-5 w-5 text-zinc-400" />
+                          <div>
+                            <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-200">Google Search Assistant</h3>
+                            <p className="text-[11px] text-zinc-500 font-light">Search historic scorecards or real-time matches to auto-fill configurations below.</p>
+                          </div>
+                        </div>
+                        
+                        <div className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono tracking-wide">
+                          <Globe className="h-3 w-3 text-zinc-400" />
+                          <span>LIVE SEARCH ENABLED</span>
+                        </div>
+                      </div>
+
+                      <form onSubmit={handleSearchMatch} className="flex gap-2">
+                        <input 
+                          type="text" 
+                          value={matchQuery}
+                          onChange={(e) => setMatchQuery(e.target.value)}
+                          placeholder="e.g., Match scores IND vs PAK T20 Final, CSK vs RCB IPL 2024..."
+                          className="flex-1 bg-zinc-950/60 border border-white/10 rounded-lg px-4 py-2.5 text-xs text-zinc-100 placeholder-zinc-650 focus:outline-none focus:border-white/30"
+                        />
+                        <button 
+                          type="submit"
+                          disabled={searchLoading || !matchQuery.trim()}
+                          className="bg-white hover:bg-zinc-200 text-zinc-950 px-5 py-2 rounded-lg text-xs font-bold uppercase flex items-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed transform active:scale-95 shadow"
+                        >
+                          {searchLoading ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-zinc-950" />
+                          ) : (
+                            <Search className="h-3.5 w-3.5 text-zinc-950" />
+                          )}
+                          <span>{searchLoading ? "Searching..." : "Search"}</span>
+                        </button>
+                      </form>
+
+                      {searchError && (
+                        <div className="bg-red-950/20 border border-red-500/20 text-red-400 p-3 rounded-lg text-xs text-left">
+                          ⚠️ Feed error: {searchError}
+                        </div>
+                      )}
+
+                      {searchResult && (
+                        <div className="bg-zinc-950/40 border border-white/[0.04] rounded-xl p-4 space-y-4 animate-fade-in text-left">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            
+                            {/* Matches Grounded text */}
+                            <div className="md:col-span-2 space-y-2">
+                              <h4 className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 font-bold">Search Summary</h4>
+                              <div className="text-xs text-zinc-350 leading-relaxed font-light whitespace-pre-wrap max-h-64 overflow-y-auto pr-2 custom-scrollbar">
+                                {searchResult.text}
+                              </div>
+                            </div>
+
+                            {/* Controls & Citations Column */}
+                            <div className="space-y-4 border-t md:border-t-0 md:border-l border-white/[0.08] pt-4 md:pt-0 md:pl-4 flex flex-col justify-between">
+                              
+                              {/* Autofill visual matches preview */}
+                              {searchResult.matchDetails && (
+                                <div className="space-y-2 bg-zinc-900/40 p-3 rounded-lg border border-white/[0.04]">
+                                  <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-300 font-bold block mb-1">🪄 Detected Parameters</span>
+                                  <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[10px]">
+                                    <div>
+                                      <span className="text-zinc-500 font-mono text-[8px] block uppercase">Team A</span>
+                                      <span className="text-zinc-300 font-bold truncate block">{searchResult.matchDetails.teamA}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 font-mono text-[8px] block uppercase">Team B</span>
+                                      <span className="text-zinc-300 font-bold truncate block">{searchResult.matchDetails.teamB}</span>
+                                    </div>
+                                    <div className="col-span-2">
+                                      <span className="text-zinc-500 font-mono text-[8px] block uppercase">Tournament</span>
+                                      <span className="text-zinc-300 truncate block">{searchResult.matchDetails.tournament}</span>
+                                    </div>
+                                  </div>
+
+                                  <button 
+                                    onClick={autofillFromSearch}
+                                    className="w-full mt-3 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 hover:border-white/20 text-white rounded-md py-1.5 text-[10px] font-bold uppercase transition-all tracking-wider text-center block"
+                                  >
+                                    ⚡ Autofill Form
+                                  </button>
+                                </div>
+                              )}
+
+                              {/* Citations links */}
+                              {searchResult.sources && searchResult.sources.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-500 font-bold block">Verified Sources</span>
+                                  <div className="space-y-1 max-h-24 overflow-y-auto">
+                                    {searchResult.sources.map((src, i) => (
+                                      <a 
+                                        key={i}
+                                        href={src.uri} 
+                                        target="_blank" 
+                                        rel="noreferrer" 
+                                        className="text-[10px] text-zinc-400 hover:text-white flex items-center gap-1 hover:underline truncate"
+                                      >
+                                        <Globe className="h-2.5 w-2.5 text-zinc-500" />
+                                        <span className="truncate">{src.title}</span>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    /* Standard form panel configuration and loaders */
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <div className="md:col-span-2 bg-zinc-900/20 border border-white/[0.08] backdrop-blur-xl rounded-2xl p-6 space-y-6 shadow-2xl">
                       <div className="flex items-center gap-2 mb-2">
                         <Monitor className="h-4 w-4 text-zinc-400" />
@@ -1076,6 +1298,7 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+                </>
                 )}
               </div>
             )}
@@ -1206,14 +1429,14 @@ export default function App() {
                             <h4 className="text-sm font-bold text-white uppercase">{matchData.timeline[currentMomentIndex]?.impactPlayer}</h4>
                           </div>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex gap-2 flex-wrap justify-center sm:justify-end">
                           <button 
                             id="spotlight_analyser"
                             onClick={() => {
                               setSpotlightPlayer(matchData.timeline[currentMomentIndex]?.impactPlayer);
                               showToast(`Loaded analytics focus on ${matchData.timeline[currentMomentIndex]?.impactPlayer}`);
                             }}
-                            className="text-xs bg-white/[0.03] border border-white/10 px-4 py-2 rounded-lg hover:border-white/30 text-zinc-300 hover:text-white transition-all backdrop-blur-sm"
+                            className="text-xs bg-white/[0.03] border border-white/10 px-3 py-2 rounded-lg hover:border-white/30 text-zinc-300 hover:text-white transition-all backdrop-blur-sm"
                           >
                             Explore Player DB
                           </button>
@@ -1222,11 +1445,74 @@ export default function App() {
                             onClick={() => {
                               setActiveTab('commentary');
                             }}
-                            className="text-xs bg-white/[0.08] hover:bg-white/[0.15] border border-white/20 text-white px-4 py-2 rounded-lg font-semibold transition-all shadow-md"
+                            className="text-xs bg-white/[0.08] hover:bg-white/[0.15] border border-white/20 text-white px-3 py-2 rounded-lg font-semibold transition-all shadow-md"
                           >
                             Listen Voice
                           </button>
+                          <button 
+                            id="find_footage_btn"
+                            onClick={() => handleSearchWebClips(matchData.timeline[currentMomentIndex]?.title)}
+                            disabled={webClipsLoading}
+                            className="text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-950 px-3 py-2 rounded-lg font-bold transition-all shadow-md flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {webClipsLoading ? (
+                              <RefreshCw className="h-3 w-3 animate-spin text-zinc-950" />
+                            ) : (
+                              <Search className="h-3 w-3 text-zinc-950" />
+                            )}
+                            Find Footage
+                          </button>
                         </div>
+                      </div>
+                    )}
+
+                    {/* Live Footage Search Results */}
+                    {(webClipsLoading || webClipsResult || webClipsError) && (
+                      <div className="bg-zinc-950/60 border border-white/[0.12] rounded-2xl p-5 shadow-inner mt-4 animate-fade-in text-left">
+                        <div className="flex justify-between items-center mb-3 pb-2 border-b border-white/[0.06]">
+                          <div className="flex items-center gap-2">
+                            <Search className="h-4 w-4 text-zinc-200" />
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200">Grounded Footage Tracker</h4>
+                          </div>
+                          <span className="text-[9px] font-mono font-bold text-zinc-500 uppercase tracking-widest">GOOGLE SEARCH GROUNDING</span>
+                        </div>
+
+                        {webClipsLoading ? (
+                          <div className="flex items-center gap-3 py-4 text-zinc-400 text-xs">
+                            <RefreshCw className="h-4 w-4 animate-spin text-zinc-300" />
+                            <span>Searching live web databases for "{matchData.timeline[currentMomentIndex]?.title}" clips...</span>
+                          </div>
+                        ) : webClipsError ? (
+                          <div className="text-red-400 text-xs py-2">
+                            ⚠️ Search failed: {webClipsError}
+                          </div>
+                        ) : webClipsResult ? (
+                          <div className="space-y-4">
+                            <div className="text-xs text-zinc-350 leading-relaxed font-light whitespace-pre-wrap max-h-40 overflow-y-auto pr-1">
+                              {webClipsResult.text}
+                            </div>
+                            
+                            {webClipsResult.sources && webClipsResult.sources.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-500 font-bold block">Footage Source Links</span>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {webClipsResult.sources.slice(0, 4).map((src, idx) => (
+                                    <a 
+                                      key={idx}
+                                      href={src.uri}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="p-2 rounded-lg bg-zinc-900/40 border border-white/[0.04] hover:bg-white/[0.03] hover:border-white/10 text-[10px] text-zinc-300 flex items-center gap-2 transition-all truncate"
+                                    >
+                                      <Globe className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                                      <span className="truncate hover:underline font-medium text-zinc-200">{src.title}</span>
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
                       </div>
                     )}
                   </div>
@@ -1236,31 +1522,126 @@ export default function App() {
                     <div className="bg-zinc-900/40 border border-white/[0.12] rounded-2xl p-4 space-y-4 backdrop-blur-xl shadow-2xl">
                       <div className="flex justify-between items-center border-b border-white/[0.08] pb-2">
                         <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">Match Sequence List</span>
-                        <span className="bg-white/[0.04] text-zinc-300 px-2 py-0.5 rounded text-[10px] font-mono font-bold font-mono uppercase border border-white/10">{matchData.timeline.length} segments</span>
+                        <span className="bg-white/[0.04] text-zinc-300 px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border border-white/10">
+                          {
+                            matchData.timeline.filter(moment => {
+                              const q = clipSearchQuery.trim().toLowerCase();
+                              if (selectedClipCategory !== 'all') {
+                                if (selectedClipCategory === 'wicket' && moment.type !== 'wicket') return false;
+                                if (selectedClipCategory === 'boundary' && moment.type !== 'boundary_four' && moment.type !== 'boundary_six') return false;
+                                if (selectedClipCategory === 'celebration' && moment.type !== 'celebration') return false;
+                              }
+                              if (!q) return true;
+                              return (
+                                moment.title.toLowerCase().includes(q) ||
+                                moment.description.toLowerCase().includes(q) ||
+                                (moment.impactPlayer && moment.impactPlayer.toLowerCase().includes(q)) ||
+                                moment.type.toLowerCase().includes(q)
+                              );
+                            }).length
+                          } / {matchData.timeline.length} clips
+                        </span>
                       </div>
 
-                      <div className="space-y-2.5 max-h-[400px] overflow-y-auto pr-1">
-                        {matchData.timeline.map((moment, idx) => (
-                          <div 
-                            key={idx}
-                            onClick={() => {
-                              setCurrentMomentIndex(idx);
-                              setVideoProgress(0);
-                            }}
-                            className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 justify-between ${currentMomentIndex === idx ? 'bg-white/[0.07] border-white/20 shadow-lg' : 'bg-zinc-950/50 border-white/[0.04] hover:bg-white/[0.03]'}`}
+                      {/* Interactive Client-Side Clip Search Bar */}
+                      <div className="relative">
+                        <input 
+                          type="text"
+                          value={clipSearchQuery}
+                          onChange={(e) => setClipSearchQuery(e.target.value)}
+                          placeholder="Search clips by player, event, title..."
+                          className="w-full bg-zinc-950/60 border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-550 focus:outline-none focus:border-white/30"
+                        />
+                        <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 top-2" />
+                        {clipSearchQuery && (
+                          <button 
+                            onClick={() => setClipSearchQuery('')}
+                            className="bg-white/10 hover:bg-white/20 text-zinc-400 hover:text-white rounded px-1 absolute right-2 top-1.5 text-[8px] font-mono"
                           >
-                            <div className="flex items-start gap-2.5">
-                              <span className="mt-1 shrink-0 bg-zinc-900 h-8 w-8 rounded-lg flex items-center justify-center border border-white/[0.08]">
-                                {getMomentIcon(moment.type)}
-                              </span>
-                              <div>
-                                <h4 className={`text-xs font-bold uppercase ${currentMomentIndex === idx ? 'text-white' : 'text-zinc-300'}`}>{moment.title}</h4>
-                                <p className="text-[10px] text-zinc-500 font-mono mt-0.5">{moment.timestamp} • Duration: {moment.duration}s • {moment.cameraAngle}</p>
-                              </div>
-                            </div>
-                            <span className="bg-zinc-900 border border-white/[0.08] px-1.5 py-0.5 rounded text-[10px] font-mono text-zinc-400 font-bold shrink-0">{moment.excitementScore} pts</span>
-                          </div>
+                            CLEAR
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Interactive Categorized filter pills */}
+                      <div className="flex gap-1.5 flex-wrap">
+                        {(['all', 'wicket', 'boundary', 'celebration'] as const).map((cat) => (
+                          <button
+                            key={cat}
+                            onClick={() => setSelectedClipCategory(cat)}
+                            className={`px-2 py-1 rounded text-[10px] uppercase font-bold tracking-wider transition-all border ${selectedClipCategory === cat ? 'bg-white text-zinc-950 border-white font-black' : 'bg-zinc-950/40 border-white/[0.04] text-zinc-400 hover:text-white'}`}
+                          >
+                            {cat === 'all' && "All Clips 📺"}
+                            {cat === 'wicket' && "Wickets ⚡"}
+                            {cat === 'boundary' && "Boundaries 🏏"}
+                            {cat === 'celebration' && "Celebrations 🎉"}
+                          </button>
                         ))}
+                      </div>
+
+                      <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+                        {matchData.timeline
+                          .map((moment, idx) => ({ ...moment, originalIndex: idx }))
+                          .filter((moment) => {
+                            // Filter logic
+                            if (selectedClipCategory !== 'all') {
+                              if (selectedClipCategory === 'wicket' && moment.type !== 'wicket') return false;
+                              if (selectedClipCategory === 'boundary' && moment.type !== 'boundary_four' && moment.type !== 'boundary_six') return false;
+                              if (selectedClipCategory === 'celebration' && moment.type !== 'celebration') return false;
+                            }
+                            const query = clipSearchQuery.trim().toLowerCase();
+                            if (!query) return true;
+                            return (
+                              moment.title.toLowerCase().includes(query) ||
+                              moment.description.toLowerCase().includes(query) ||
+                              (moment.impactPlayer && moment.impactPlayer.toLowerCase().includes(query)) ||
+                              moment.type.toLowerCase().includes(query)
+                            );
+                          })
+                          .map((moment) => (
+                            <div 
+                              key={moment.originalIndex}
+                              onClick={() => {
+                                setCurrentMomentIndex(moment.originalIndex);
+                                setVideoProgress(0);
+                              }}
+                              className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-start gap-2 justify-between ${currentMomentIndex === moment.originalIndex ? 'bg-white/[0.07] border-white/20 shadow-lg' : 'bg-zinc-950/50 border-white/[0.04] hover:bg-white/[0.03]'}`}
+                            >
+                              <div className="flex items-start gap-2">
+                                <span className="mt-0.5 shrink-0 bg-zinc-900 h-7 w-7 rounded-lg flex items-center justify-center border border-white/[0.08]">
+                                  {getMomentIcon(moment.type)}
+                                </span>
+                                <div className="truncate">
+                                  <h4 className={`text-xs font-bold uppercase truncate ${currentMomentIndex === moment.originalIndex ? 'text-white' : 'text-zinc-300'}`}>{moment.title}</h4>
+                                  <p className="text-[9px] text-zinc-500 font-mono mt-0.5 truncate">{moment.timestamp} • {moment.duration}s • {moment.cameraAngle}</p>
+                                </div>
+                              </div>
+                              <span className="bg-zinc-900 border border-white/[0.08] px-1 py-0.5 rounded text-[8px] font-mono text-zinc-400 font-bold shrink-0">{moment.excitementScore} pts</span>
+                            </div>
+                          ))}
+
+                        {/* Empty state list helper */}
+                        {matchData.timeline
+                          .filter((moment) => {
+                            if (selectedClipCategory !== 'all') {
+                              if (selectedClipCategory === 'wicket' && moment.type !== 'wicket') return false;
+                              if (selectedClipCategory === 'boundary' && moment.type !== 'boundary_four' && moment.type !== 'boundary_six') return false;
+                              if (selectedClipCategory === 'celebration' && moment.type !== 'celebration') return false;
+                            }
+                            const query = clipSearchQuery.trim().toLowerCase();
+                            if (!query) return true;
+                            return (
+                              moment.title.toLowerCase().includes(query) ||
+                              moment.description.toLowerCase().includes(query) ||
+                              (moment.impactPlayer && moment.impactPlayer.toLowerCase().includes(query)) ||
+                              moment.type.toLowerCase().includes(query)
+                            );
+                          }).length === 0 && (
+                            <div className="text-center py-8 text-zinc-500 text-xs">
+                              <Search className="h-5 w-5 mx-auto mb-2 text-zinc-700 animate-pulse" />
+                              No matching highlight clips found.
+                            </div>
+                          )}
                       </div>
                     </div>
 
